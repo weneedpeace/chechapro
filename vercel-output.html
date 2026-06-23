@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vercel Output Viewer</title>
+    <style>
+        * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+        body { background: #0a0a0a; color: #e0e0e0; display: flex; justify-content: center; padding: 30px 20px; margin: 0; }
+        .container { max-width: 750px; width: 100%; }
+        h1 { color: #facc15; text-align: center; margin-bottom: 6px; font-size: 2rem; }
+        .sub { text-align: center; color: #888; margin-bottom: 25px; font-size: 0.9rem; }
+        .card { background: #161616; border: 1px solid #2a2a2a; border-radius: 16px; padding: 22px; margin-bottom: 18px; }
+        .card h3 { margin: 0 0 4px 0; font-size: 1.1rem; display: flex; align-items: center; gap: 10px; }
+        .card .desc { color: #888; font-size: 0.8rem; margin-bottom: 12px; }
+        .flex { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        .flex input { flex: 1; padding: 10px 14px; border-radius: 10px; border: 1px solid #333; background: #0a0a0a; color: #fff; min-width: 160px; font-size: 0.9rem; }
+        .flex input:focus { outline: 2px solid #facc15; border-color: transparent; }
+        button { background: #2a2a2a; color: #fff; border: none; padding: 10px 22px; border-radius: 10px; font-weight: 600; cursor: pointer; transition: 0.2s; font-size: 0.9rem; }
+        button:hover { background: #3a3a3a; }
+        button:active { transform: scale(0.97); }
+        .meta { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px; font-size: 0.8rem; color: #888; }
+        .meta span { background: #0a0a0a; padding: 4px 12px; border-radius: 20px; border: 1px solid #2a2a2a; }
+        .meta .status-200 { color: #4ade80; border-color: #4ade80; }
+        .meta .status-400 { color: #facc15; border-color: #facc15; }
+        .meta .status-500 { color: #f87171; border-color: #f87171; }
+        .output-box { background: #0a0a0a; border-radius: 12px; padding: 16px; margin-top: 12px; border: 1px solid #2a2a2a; overflow-x: auto; }
+        .output-box pre { margin: 0; font-family: monospace; font-size: 0.8rem; color: #ccc; white-space: pre-wrap; word-break: break-word; }
+        .output-box .key { color: #facc15; }
+        .output-box .string { color: #4ade80; }
+        .output-box .number { color: #60a5fa; }
+        .output-box .boolean { color: #c084fc; }
+        .output-box .null { color: #888; }
+        .loading { color: #eab308; font-style: italic; }
+        .error { color: #f87171; }
+        .time { color: #4ade80; font-weight: bold; }
+        audio { width: 100%; margin-top: 10px; border-radius: 8px; }
+        @media (max-width: 500px) { .flex { flex-direction: column; } .flex input { width: 100%; } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📡 Vercel Output Viewer</h1>
+        <p class="sub">See the exact JSON, status, headers, and timing from your live backend</p>
+
+        <!-- 1. GET /api/voices -->
+        <div class="card">
+            <h3>📋 GET /api/voices</h3>
+            <div class="desc">Fetch all published voices from Supabase</div>
+            <button onclick="testVoices()">Fetch Voices</button>
+            <div class="meta" id="metaVoices"><span>⏳ Ready</span></div>
+            <div class="output-box" id="outputVoices"><pre>Click the button to see output...</pre></div>
+        </div>
+
+        <!-- 2. POST /api/generate-audio -->
+        <div class="card">
+            <h3>🎵 POST /api/generate-audio</h3>
+            <div class="desc">Generate audio from text (ElevenLabs + Cloudinary)</div>
+            <div class="flex">
+                <input type="text" id="audioText" value="Peace be with Ethiopia." placeholder="Enter text...">
+                <button onclick="testAudio()">Generate Audio</button>
+            </div>
+            <div class="meta" id="metaAudio"><span>⏳ Ready</span></div>
+            <div class="output-box" id="outputAudio"><pre>Click the button to see output...</pre></div>
+        </div>
+
+        <!-- 3. POST /api/generate-text -->
+        <div class="card">
+            <h3>🧠 POST /api/generate-text</h3>
+            <div class="desc">Generate AI content (Hugging Face via Mistral-7B)</div>
+            <div class="flex">
+                <input type="text" id="topicInput" value="The meaning of peace in Ethiopian culture" placeholder="Enter topic...">
+                <button onclick="testText()">Generate Text</button>
+            </div>
+            <div class="meta" id="metaText"><span>⏳ Ready</span></div>
+            <div class="output-box" id="outputText"><pre>Click the button to see output...</pre></div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'https://peace-audio-worker-git-main-addis3.vercel.app';
+
+        function formatJSON(obj) {
+            return JSON.stringify(obj, null, 2)
+                .replace(/"([^"]+)":/g, '<span class="key">"$1"</span>:')
+                .replace(/: "([^"]+)"/g, ': <span class="string">"$1"</span>')
+                .replace(/: (\d+\.?\d*)/g, ': <span class="number">$1</span>')
+                .replace(/: (true|false)/g, ': <span class="boolean">$1</span>')
+                .replace(/: (null)/g, ': <span class="null">$1</span>');
+        }
+
+        async function fetchWithMeta(url, options, outputId, metaId) {
+            const output = document.getElementById(outputId);
+            const meta = document.getElementById(metaId);
+            const start = Date.now();
+
+            output.innerHTML = '<span class="loading">⏳ Request in progress...</span>';
+            meta.innerHTML = '<span>⏳ Sending request...</span>';
+
+            try {
+                const res = await fetch(url, options);
+                const end = Date.now();
+                const time = ((end - start) / 1000).toFixed(2);
+                const status = res.status;
+                const statusClass = status === 200 ? 'status-200' : status >= 500 ? 'status-500' : 'status-400';
+
+                let data;
+                const contentType = res.headers.get('content-type') || '';
+                if (contentType.includes('application/json')) {
+                    data = await res.json();
+                } else if (contentType.includes('audio')) {
+                    data = { audio_url: url, note: 'Binary audio stream received (not JSON)' };
+                } else {
+                    data = { raw: await res.text() };
+                }
+
+                meta.innerHTML = `
+                    <span class="${statusClass}">Status: ${status}</span>
+                    <span>⏱️ ${time}s</span>
+                    <span>📦 ${(JSON.stringify(data).length / 1024).toFixed(1)} KB</span>
+                    <span>📄 ${contentType.split(';')[0]}</span>
+                `;
+
+                if (status === 200 && data.audio_url) {
+                    output.innerHTML = `
+                        <pre>${formatJSON(data)}</pre>
+                        <audio controls src="${data.audio_url}" style="width:100%;margin-top:12px;"></audio>
+                    `;
+                } else if (status === 200 && data.content) {
+                    output.innerHTML = `
+                        <pre>${formatJSON(data)}</pre>
+                        <div style="margin-top:12px;border-top:1px solid #2a2a2a;padding-top:12px;font-size:0.9rem;color:#ccc;">
+                            ${data.content.slice(0, 1200)}${data.content.length > 1200 ? '...' : ''}
+                        </div>
+                    `;
+                } else {
+                    output.innerHTML = `<pre>${formatJSON(data)}</pre>`;
+                }
+            } catch (e) {
+                meta.innerHTML = `<span class="error">❌ Error: ${e.message}</span>`;
+                output.innerHTML = `<span class="error">❌ ${e.message}</span>`;
+            }
+        }
+
+        // --- 1. Voices ---
+        function testVoices() {
+            fetchWithMeta(`${API_BASE}/api/voices`, {}, 'outputVoices', 'metaVoices');
+        }
+
+        // --- 2. Audio ---
+        function testAudio() {
+            const text = document.getElementById('audioText').value.trim() || 'Peace be with Ethiopia.';
+            fetchWithMeta(
+                `${API_BASE}/api/generate-audio`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text })
+                },
+                'outputAudio',
+                'metaAudio'
+            );
+        }
+
+        // --- 3. Text ---
+        function testText() {
+            const topic = document.getElementById('topicInput').value.trim() || 'The meaning of peace in Ethiopian culture';
+            fetchWithMeta(
+                `${API_BASE}/api/generate-text`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ type: 'article', topic, tone: 'inspirational' })
+                },
+                'outputText',
+                'metaText'
+            );
+        }
+
+        // Auto‑run voices on load
+        window.addEventListener('load', testVoices);
+    </script>
+</body>
+</html>
